@@ -1,0 +1,131 @@
+spring:
+  application:
+    name: stock-ingestion-service
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/stockanalysis
+    username: ${DB_USER:stockuser}
+    password: ${DB_PASS:stockpass}
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    out-of-order: false
+    validate-on-migrate: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+      timeout: 2000ms
+
+  task:
+    scheduling:
+      pool:
+        size: 5
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+# ── Indian Market — Fundamentals (FinEdge API) ───────────────
+finedge:
+  api:
+    base-url: https://data.finedgeapi.com/api/v1
+    key: ${FINEDGE_API_KEY:c4hvp7j2rtsd4zzthsrhszgd6vcehsgvp4m3kzc23zz2qwnol7p2qjghy3mmssfyscwawzu46dvbokaedqh5k7a}
+    timeout-seconds: 30
+
+
+fmp:
+  api:
+    base-url: https://financialmodelingprep.com/api/v3
+    key: ${FMP_API_KEY:La22JjE5lIKs1EK116nSSVxBLUi6aHzM}
+# ── Indian Market — Backup Fundamentals (EODHD) ─────────────
+eodhd:
+  api:
+    base-url: https://eodhd.com/api
+    key: ${EODHD_API_KEY:6a213b77ae9999.45009558}
+    timeout-seconds: 30
+
+# ── Indian Market — Price & Volume (Yahoo Finance) ──────────
+# NSE ticker format : RELIANCE.NS
+# BSE ticker format : 500325.BO
+yahoo-finance:
+  api:
+    base-url: https://query1.finance.yahoo.com/v8/finance
+    timeout-seconds: 15
+    exchange-suffix:
+      nse: ".NS"
+      bse: ".BO"
+
+# ── News (works for Indian stocks — no change needed) ────────
+news-api:
+  base-url: https://newsapi.org/v2
+  key: ${NEWS_API_KEY:9dd0c82ae53943a0b05cd346552f4bb6}
+  timeout-seconds: 15
+
+# ── Indian Macro Data (RBI DBIE) ─────────────────────────────
+rbi:
+  api:
+    base-url: https://dbie.rbi.org.in/DBIE/dbie.rbi
+    timeout-seconds: 30
+
+resilience4j:
+  retry:
+    instances:
+      fmpClient:
+        max-attempts: 3
+        wait-duration: 2s
+        retry-exceptions:
+          - java.io.IOException
+  ratelimiter:
+    instances:
+      fmpClient:
+        limit-for-period: 5
+        limit-refresh-period: 1s
+        timeout-duration: 5s
+      alphaVantageClient:
+        limit-for-period: 5
+        limit-refresh-period: 60s
+        timeout-duration: 65s
+      yahooFinanceClient:
+        limit-for-period: 5       # Yahoo is sensitive to rate limiting
+        limit-refresh-period: 1s
+        timeout-duration: 5s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,scheduledtasks
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    com.stockanalysis: INFO
+    org.hibernate.SQL: WARN
+ml:
+  api:
+    base-url: http://localhost:8000
+  python:
+    path: python
+  pipeline:
+      script: C:/Users/91976/Documents/StockValueAnlysis/PythonML/feature_pipeline.py

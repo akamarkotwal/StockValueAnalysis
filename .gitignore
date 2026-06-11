@@ -1,0 +1,29 @@
+﻿# Java
+JavaBackend/**/target/
+**/*.class
+**/*.jar
+**/*.war
+**/.idea/
+**/*.iml
+
+# Python
+**/__pycache__/
+**/*.pyc
+PythonML/venv/
+PythonML/.venv/
+PythonML/models/sentiment_model/
+PythonML/models/*.pt
+PythonML/data/raw_headlines.csv
+PythonML/data/labelled_headlines.csv
+
+# React
+stock-dashboard/node_modules/
+stock-dashboard/dist/
+stock-dashboard/.env.local
+stock-dashboard/.env.production
+
+# General
+.env
+*.log
+.DS_Store
+Thumbs.db
