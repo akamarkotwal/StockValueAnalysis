@@ -15,8 +15,9 @@ public class MlPredictionClient {
 
     public MlPredictionClient(
             WebClient.Builder builder,
-            @Value("${ml.api.base-url:http://localhost:8000}") String baseUrl) {
-        this.webClient = builder.baseUrl(baseUrl).build();
+            @Value("${ml.api.base-url:http://fastapi:8000}") String mlBaseUrl
+    ) {
+        this.webClient = builder.baseUrl(mlBaseUrl).build();
     }
 
     public Mono<Map> predict(String ticker) {

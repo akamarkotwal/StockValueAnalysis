@@ -40,7 +40,8 @@ public class PredictionController {
         try {
             Map result = mlClient.getHealth()
                     .block(java.time.Duration.ofSeconds(3));
-            if (result != null && "ok".equals(result.get("status"))) {
+            if (result != null && "UP".equals(result.get("status"))
+                    && Boolean.TRUE.equals(result.get("models_loaded"))) {
                 return ResponseEntity.ok(Map.of("status", "ok", "ml_service", "online"));
             }
             return ResponseEntity.ok(Map.of("status", "ok", "ml_service", "degraded"));

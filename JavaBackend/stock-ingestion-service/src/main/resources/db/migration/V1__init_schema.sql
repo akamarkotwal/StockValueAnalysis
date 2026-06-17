@@ -143,4 +143,4 @@ CREATE TABLE ann_feature_vectors (
 CREATE INDEX idx_income_stock_period  ON income_statements   (stock_id, period_end_date DESC);
 CREATE INDEX idx_balance_stock_period ON balance_sheets       (stock_id, period_end_date DESC);
 CREATE INDEX idx_cf_stock_period      ON cash_flow_statements (stock_id, period_end_date DESC);
-CREATE INDEX idx_features_stock_date  ON ann_feature_vectors  (stock_id, as_of_date DESC);
+CREATE INDEX idx_ features_stock_date  ON ann_feature_vectors  (stock_id, as_of_date DESC);

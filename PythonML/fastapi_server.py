@@ -11,6 +11,8 @@ Endpoints:
   GET  /predict/{ticker}        — predict from DB feature vector
   POST /predict/vector          — predict from raw feature vector
   GET  /stocks                  — list all stocks with predictions
+  POST /pipeline/{ticker}       — run feature pipeline for a ticker
+  GET  /sentiment/{ticker}      — sentiment analysis
 """
 
 import os
@@ -28,6 +30,7 @@ from typing import Optional
 from sentiment_model import predict as sentiment_predict
 from sentiment_scraper import scrape_headlines, TICKER_ALIASES
 import uvicorn
+from feature_pipeline import run_single
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -95,7 +98,6 @@ class DirectionNet(nn.Module):
 CLASS_LABELS     = ["undervalued", "fairly_valued", "overvalued"]
 DIRECTION_LABELS = ["UP", "NEUTRAL", "DOWN"]
 
-# Global model references — loaded once at startup
 _models = {}
 
 
@@ -119,8 +121,8 @@ def load_all_models():
     direction_net.eval()
 
     _models = {
-        "value_net":    value_net,
-        "classifier":   classifier,
+        "value_net":     value_net,
+        "classifier":    classifier,
         "direction_net": direction_net,
     }
     log.info("All 3 models loaded successfully")
@@ -182,7 +184,7 @@ def get_feature_vector_from_db(ticker: str) -> np.ndarray:
     if not row:
         raise HTTPException(
             status_code=404,
-            detail=f"No feature vector found for {ticker}. Run feature_pipeline.py first."
+            detail=f"No feature vector found for {ticker}. Run feature pipeline first."
         )
 
     features = json.loads(row[0]) if isinstance(row[0], str) else row[0]
@@ -199,7 +201,6 @@ app = FastAPI(
     version     = "1.0.0"
 )
 
-# Allow Spring Boot to call this API
 app.add_middleware(
     CORSMiddleware,
     allow_origins  = ["*"],
@@ -210,16 +211,13 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup_event():
-    """Load models when FastAPI starts."""
     log.info("FastAPI starting — loading models...")
     load_all_models()
     log.info("FastAPI ready!")
 
 
-# ── Pydantic request/response models ────────────────────────
-
 class VectorPredictRequest(BaseModel):
-    ticker:  str
+    ticker:   str
     features: list[float]
 
 
@@ -235,21 +233,34 @@ class PredictionResponse(BaseModel):
 # 5. ENDPOINTS
 # ════════════════════════════════════════════════════════════
 
+@app.get("/")
+def root():
+    return {
+        "message": "Stock Value Analysis API",
+        "version": "1.0.0",
+        "docs":    "/docs",
+        "endpoints": {
+            "health":         "GET  /health",
+            "predict_ticker": "GET  /predict/{ticker}",
+            "predict_vector": "POST /predict/vector",
+            "all_stocks":     "GET  /stocks",
+            "pipeline":       "POST /pipeline/{ticker}",
+            "sentiment":      "GET  /sentiment/{ticker}",
+        }
+    }
+
+
 @app.get("/health")
 def health_check():
-    """
-    Health check endpoint.
-    Spring Boot pings this before making predictions.
-    """
     models_loaded = len(_models) == 3
     return {
         "status":        "UP" if models_loaded else "DOWN",
         "models_loaded": models_loaded,
         "device":        str(DEVICE),
         "model_files": {
-            "value_scoring_net":   os.path.exists(f"{MODELS_DIR}/value_scoring_net.pt"),
+            "value_scoring_net":    os.path.exists(f"{MODELS_DIR}/value_scoring_net.pt"),
             "valuation_classifier": os.path.exists(f"{MODELS_DIR}/valuation_classifier.pt"),
-            "direction_net":       os.path.exists(f"{MODELS_DIR}/direction_net.pt"),
+            "direction_net":        os.path.exists(f"{MODELS_DIR}/direction_net.pt"),
         }
     }
 
@@ -259,18 +270,12 @@ def predict_ticker(ticker: str):
     """
     Predict stock value for a ticker.
     Loads feature vector from database automatically.
-
-    Called by Spring Boot:
-    GET http://localhost:8000/predict/RELIANCE
     """
     log.info(f"Prediction request for {ticker}")
-
     if not _models:
         raise HTTPException(status_code=503, detail="Models not loaded yet")
-
     vector = get_feature_vector_from_db(ticker.upper())
     result = run_prediction(vector)
-
     return PredictionResponse(
         ticker      = ticker.upper(),
         value_score = result["value_score"],
@@ -281,22 +286,16 @@ def predict_ticker(ticker: str):
 
 @app.post("/predict/vector", response_model=PredictionResponse)
 def predict_from_vector(request: VectorPredictRequest):
-    """
-    Predict from a raw feature vector (25 floats).
-    Used when Spring Boot sends fresh features without storing to DB first.
-    """
+    """Predict from a raw feature vector (25 floats)."""
     if not _models:
         raise HTTPException(status_code=503, detail="Models not loaded yet")
-
     if len(request.features) != N_FEATURES:
         raise HTTPException(
             status_code=400,
             detail=f"Expected {N_FEATURES} features, got {len(request.features)}"
         )
-
     vector = np.array(request.features, dtype=np.float32)
     result = run_prediction(vector)
-
     return PredictionResponse(
         ticker      = request.ticker.upper(),
         value_score = result["value_score"],
@@ -307,10 +306,7 @@ def predict_from_vector(request: VectorPredictRequest):
 
 @app.get("/stocks")
 def get_all_predictions():
-    """
-    Get predictions for all active stocks.
-    Returns a ranked list by value_score (highest first).
-    """
+    """Get predictions for all active stocks, ranked by value_score."""
     if not _models:
         raise HTTPException(status_code=503, detail="Models not loaded yet")
 
@@ -333,7 +329,6 @@ def get_all_predictions():
         sector       = row[2]
         features     = json.loads(row[3]) if isinstance(row[3], str) else row[3]
         vector       = np.array(features, dtype=np.float32)
-
         try:
             result = run_prediction(vector)
             results.append({
@@ -348,88 +343,77 @@ def get_all_predictions():
         except Exception as e:
             log.error(f"Prediction failed for {ticker}: {e}")
 
-    # Sort by value_score descending
     results.sort(key=lambda x: x["value_score"], reverse=True)
-
     return {
-        "stocks": results,
-        "count":  len(results),
+        "stocks":   results,
+        "count":    len(results),
         "top_pick": results[0]["ticker"] if results else None
     }
 
 
-@app.get("/")
-def root():
-    return {
-        "message": "Stock Value Analysis API",
-        "version": "1.0.0",
-        "docs":    "http://localhost:8000/docs",
-        "endpoints": {
-            "health":         "GET  /health",
-            "predict_ticker": "GET  /predict/{ticker}",
-            "predict_vector": "POST /predict/vector",
-            "all_stocks":     "GET  /stocks",
-        }
-    }
+@app.post("/pipeline/{ticker}")
+def run_feature_pipeline(ticker: str):
+    """
+    Run feature pipeline for a ticker.
+    Called by Spring Boot instead of executing python directly.
+    """
+    log.info(f"Pipeline request for {ticker}")
+    try:
+        run_single(ticker.upper())
+        return {"ticker": ticker.upper(), "status": "success", "message": "Feature pipeline completed"}
+    except Exception as e:
+        log.error(f"Pipeline failed for {ticker}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 @app.get("/sentiment/{ticker}")
 def get_sentiment(ticker: str, max_headlines: int = 10):
     """Get sentiment analysis for a ticker using latest news headlines."""
-    ticker = ticker.upper()
-    
-    # Get aliases for this ticker
+    ticker  = ticker.upper()
     aliases = TICKER_ALIASES.get(ticker, [ticker])
-    
-    # Scrape fresh headlines
-    raw = scrape_headlines(ticker, aliases=aliases, max_per_feed=30)
-    
+    raw     = scrape_headlines(ticker, aliases=aliases, max_per_feed=30)
+
     if not raw:
         return {
-            "ticker": ticker,
-            "sentiment_score": 0.0,
-            "overall_sentiment": "neutral",
-            "confidence": 0.0,
+            "ticker":             ticker,
+            "sentiment_score":    0.0,
+            "overall_sentiment":  "neutral",
+            "confidence":         0.0,
             "headlines_analysed": 0,
-            "headlines": []
+            "headlines":          []
         }
-    
-    # Take top N headlines
+
     headlines = [h["headline"] for h in raw[:max_headlines]]
-    
-    # Run sentiment model
-    results = sentiment_predict(headlines)
-    
-    # Aggregate: weighted average score (bullish=+1, neutral=0, bearish=-1)
+    results   = sentiment_predict(headlines)
+
     score_map = {"bullish": 1.0, "bearish": -1.0, "neutral": 0.0}
-    scores = [score_map[r["sentiment"]] * r["confidence"] for r in results]
-    avg_score = sum(scores) / len(scores)  # -1.0 to +1.0
-    
-    # Normalize to 0–100
+    scores    = [score_map[r["sentiment"]] * r["confidence"] for r in results]
+    avg_score = sum(scores) / len(scores)
     normalized = round((avg_score + 1) / 2 * 100, 1)
-    
-    # Overall label
+
     if avg_score > 0.1:
         overall = "bullish"
     elif avg_score < -0.1:
         overall = "bearish"
     else:
         overall = "neutral"
-    
+
     return {
-        "ticker": ticker,
-        "sentiment_score": normalized,       # 0–100 (50 = neutral)
-        "overall_sentiment": overall,
-        "confidence": round(abs(avg_score), 4),
+        "ticker":             ticker,
+        "sentiment_score":    normalized,
+        "overall_sentiment":  overall,
+        "confidence":         round(abs(avg_score), 4),
         "headlines_analysed": len(results),
         "headlines": [
             {
-                "headline": r["headline"],
-                "sentiment": r["sentiment"],
+                "headline":   r["headline"],
+                "sentiment":  r["sentiment"],
                 "confidence": r["confidence"]
             }
             for r in results
         ]
     }
+
 
 # ════════════════════════════════════════════════════════════
 # 6. RUN
@@ -438,8 +422,8 @@ def get_sentiment(ticker: str, max_headlines: int = 10):
 if __name__ == "__main__":
     uvicorn.run(
         "fastapi_server:app",
-        host    = "0.0.0.0",
-        port    = 8000,
-        reload  = True,
+        host      = "0.0.0.0",
+        port      = 8000,
+        reload    = True,
         log_level = "info"
     )

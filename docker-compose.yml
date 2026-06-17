@@ -1,0 +1,125 @@
+
+# ════════════════════════════════════════════════════════════
+# Stock Value Analysis System — Docker Compose
+# ════════════════════════════════════════════════════════════
+# Start everything:  docker-compose up -d
+# Stop everything:   docker-compose down
+# View logs:         docker-compose logs -f
+# Rebuild:           docker-compose up -d --build
+# ════════════════════════════════════════════════════════════
+
+services:
+
+  # ── 1. PostgreSQL + TimescaleDB ────────────────────────────
+  postgres:
+    image: timescale/timescaledb-postgis:latest-pg13
+    container_name: stockdb
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     stockuser
+      POSTGRES_PASSWORD: stockpass
+      POSTGRES_DB:       stockanalysis
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockuser -d stockanalysis"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stocknet
+
+  # ── 2. pgAdmin (browser UI) ────────────────────────────────
+  pgadmin:
+    image: dpage/pgadmin4
+    container_name: pgadmin
+    restart: unless-stopped
+    environment:
+      PGADMIN_DEFAULT_EMAIL:    admin@admin.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+    ports:
+      - "5050:80"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - stocknet
+
+  # ── 3. FastAPI (Python ML server) ─────────────────────────
+  fastapi:
+    build:
+      context: C:/Users/91976/Documents/StockValueAnlysis/PythonML
+      dockerfile: Dockerfile.fastapi
+    container_name: stockml
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://stockuser:stockpass@postgres:5432/stockanalysis
+      MODELS_DIR:   /app/models
+    ports:
+      - "8000:8000"
+    volumes:
+      - C:/Users/91976/Documents/StockValueAnlysis/PythonML/models:/app/models
+      - C:/Users/91976/Documents/StockValueAnlysis/PythonML/data:/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - stocknet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── 4. Spring Boot (Java backend) ─────────────────────────
+  springboot:
+    build:
+      context: C:/Users/91976/Documents/StockValueAnlysis/JavaBackend/stock-ingestion-service
+      dockerfile: Dockerfile.springboot
+    container_name: stockapi
+    restart: unless-stopped
+    environment:
+      DB_USER:      stockuser
+      DB_PASS:      stockpass
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/stockanalysis
+      ML_API_BASE_URL: http://fastapi:8000
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      fastapi:
+        condition: service_healthy
+    networks:
+      - stocknet
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── 5. React Dashboard (frontend) ─────────────────────────
+  react:
+    build:
+      context: C:/Users/91976/Documents/StockValueAnlysis/stock-dashboard
+      dockerfile: Dockerfile.react
+    container_name: stockui
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    depends_on:
+      - springboot
+    networks:
+      - stocknet
+
+# ── Volumes ──────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    driver: local
+
+# ── Network ──────────────────────────────────────────────────
+networks:
+  stocknet:
+    driver: bridge

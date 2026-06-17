@@ -6,7 +6,7 @@ import {
 } from "recharts"
 import BulkAddModal from './components/BulkAddModal'
 
-const API = "http://localhost:8080/api/v1"
+const API = "/api/v1"
 
 // ── Color system ─────────────────────────────────────────────
 const C = {
