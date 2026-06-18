@@ -26,6 +26,7 @@ const api = {
   predict:      (t) => axios.get(`${API}/analysis/predict/${t}`).then(r => r.data),
   health:       ()  => axios.get(`${API}/analysis/health`, { timeout: 5000 }).then(r => r.data),
   sentiment:    (t) => axios.get(`${API}/analysis/sentiment/${t}`).then(r => r.data),
+  price:        (t) => axios.get(`${API}/analysis/price/${t}`, { timeout: 8000 }).then(r => r.data),
   registerStock:(body) => axios.post(`${API}/stocks`, body).then(r => r.data),
   importExcel:  (ticker, file) => {
     const fd = new FormData()
@@ -105,8 +106,81 @@ function SentimentBar({ sentiment }) {
   )
 }
 
+// ── Live Price Line (shared by card + detail panel) ──────────
+function LivePrice({ priceData, size = "card" }) {
+  if (!priceData) return (
+    <div style={{
+      fontSize: size === "card" ? 10 : 12,
+      color:"#1e2a3a", fontFamily:"'DM Mono', monospace",
+      fontStyle:"italic"
+    }}>
+      fetching price…
+    </div>
+  )
+  if (priceData.error) return (
+    <div style={{
+      fontSize: size === "card" ? 10 : 12,
+      color:"#1e2535", fontFamily:"'DM Mono', monospace"
+    }}>
+      price unavailable
+    </div>
+  )
+
+  const change    = priceData.change ?? 0
+  const changePct = priceData.change_percent ?? 0
+  const color     = change >= 0 ? C.UP : C.DOWN
+  const arrow     = change >= 0 ? "▲" : "▼"
+
+  if (size === "card") {
+    return (
+      <div style={{ display:"flex", alignItems:"baseline", gap:6, marginBottom:10 }}>
+        <span style={{
+          fontSize:15, fontWeight:800, color:"#c8d8e8",
+          fontFamily:"'DM Mono', monospace", letterSpacing:-0.5
+        }}>
+          ₹{priceData.price?.toLocaleString("en-IN", { maximumFractionDigits:2 })}
+        </span>
+        <span style={{
+          fontSize:10, color, fontFamily:"'DM Mono', monospace", fontWeight:700
+        }}>
+          {arrow} {Math.abs(changePct).toFixed(2)}%
+        </span>
+      </div>
+    )
+  }
+
+  // size === "detail"
+  return (
+    <div style={{
+      background:"#0a0f1a", border:"1px solid #151d2e",
+      borderRadius:10, padding:"10px 16px", minWidth:130
+    }}>
+      <div style={{ fontSize:9, color:"#2a3a5a", letterSpacing:1, marginBottom:6,
+                    fontFamily:"'DM Mono', monospace" }}>LIVE PRICE</div>
+      <div style={{
+        fontSize:20, fontWeight:900, color:"#c8d8e8",
+        fontFamily:"'DM Mono', monospace", letterSpacing:-1, marginBottom:3
+      }}>
+        ₹{priceData.price?.toLocaleString("en-IN", { maximumFractionDigits:2 })}
+      </div>
+      <div style={{ display:"flex", alignItems:"center", gap:6 }}>
+        <span style={{ fontSize:11, color, fontFamily:"'DM Mono', monospace", fontWeight:700 }}>
+          {arrow} {change >= 0 ? "+" : ""}{change?.toFixed(2)}
+        </span>
+        <span style={{ fontSize:10, color: color + "99", fontFamily:"'DM Mono', monospace" }}>
+          ({changePct >= 0 ? "+" : ""}{changePct?.toFixed(2)}%)
+        </span>
+      </div>
+      <div style={{ fontSize:9, color:"#1e2a3a", marginTop:5,
+                    fontFamily:"'DM Mono', monospace" }}>
+        prev close ₹{priceData.previous_close?.toLocaleString("en-IN", { maximumFractionDigits:2 })}
+      </div>
+    </div>
+  )
+}
+
 // ── Stock card ───────────────────────────────────────────────
-function StockCard({ ticker, data, sentimentData, selected, onClick, onRemove, onRefresh }) {
+function StockCard({ ticker, data, sentimentData, priceData, selected, onClick, onRemove, onRefresh }) {
   const [refreshing, setRefreshing] = useState(false)
   const isLoading = !data
   const hasError  = data?.error
@@ -157,7 +231,10 @@ function StockCard({ ticker, data, sentimentData, selected, onClick, onRemove, o
 
       <div style={{ fontSize:16, fontWeight:800, color:"#e8edf5",
                     fontFamily:"'DM Mono', monospace", marginBottom:2 }}>{ticker}</div>
-      <div style={{ fontSize:10, color:"#3a4a5c", marginBottom:14, letterSpacing:1 }}>NSE INDIA</div>
+      <div style={{ fontSize:10, color:"#3a4a5c", marginBottom:8, letterSpacing:1 }}>NSE INDIA</div>
+
+      {/* Live price line — always shown when available */}
+      <LivePrice priceData={priceData} size="card" />
 
       {(isLoading || refreshing) && (
         <div style={{ color:"#2a3a4e", fontSize:12, fontStyle:"italic" }}>
@@ -184,7 +261,7 @@ function StockCard({ ticker, data, sentimentData, selected, onClick, onRemove, o
 }
 
 // ── Detail panel ─────────────────────────────────────────────
-function DetailPanel({ ticker, data, sentiment }) {
+function DetailPanel({ ticker, data, sentiment, priceData }) {
   if (!ticker) return (
     <div style={{ color:"#1e2a3a", textAlign:"center", padding:"60px 0",
                   fontSize:14, fontStyle:"italic" }}>
@@ -232,6 +309,10 @@ function DetailPanel({ ticker, data, sentiment }) {
             <div style={{ fontSize:9, color:"#2a3a5a", letterSpacing:1,
                           fontFamily:"'DM Mono', monospace" }}>VALUE SCORE</div>
           </div>
+
+          {/* Live price box — sits alongside valuation/direction boxes */}
+          <LivePrice priceData={priceData} size="detail" />
+
           <div style={{ display:"flex", flexDirection:"column", gap:8 }}>
             <div style={{ background:"#0a0f1a", border:"1px solid #151d2e",
                           borderRadius:10, padding:"10px 16px" }}>
@@ -624,6 +705,7 @@ export default function App() {
   })
   const [predictions, setPredictions] = useState({})
   const [sentiments,  setSentiments]  = useState({})
+  const [prices,      setPrices]      = useState({})
   const [selected,    setSelected]    = useState("RELIANCE")
   const [mlOnline,    setMlOnline]    = useState(false)
   const [showModal,   setShowModal]   = useState(false)
@@ -644,12 +726,24 @@ export default function App() {
     return () => clearInterval(timer)
   }, [])
 
+  // Load predictions for all tracked tickers
   useEffect(() => {
     tickers.forEach(t => {
       if (!predictions[t]) {
         api.predict(t)
           .then(d => setPredictions(p => ({ ...p, [t]: d })))
           .catch(() => setPredictions(p => ({ ...p, [t]: { error: true } })))
+      }
+    })
+  }, [tickers])
+
+  // Load live price for all tracked tickers (fire-and-forget, non-blocking)
+  useEffect(() => {
+    tickers.forEach(t => {
+      if (!prices[t]) {
+        api.price(t)
+          .then(d => setPrices(p => ({ ...p, [t]: d })))
+          .catch(() => setPrices(p => ({ ...p, [t]: { error: true } })))
       }
     })
   }, [tickers])
@@ -667,12 +761,17 @@ export default function App() {
     setTickers(prev => prev.includes(ticker) ? prev : [...prev, ticker])
     setPredictions(p => ({ ...p, [ticker]: prediction }))
     setSelected(ticker)
+    // Fetch price for the newly added stock
+    api.price(ticker)
+      .then(d => setPrices(p => ({ ...p, [ticker]: d })))
+      .catch(() => setPrices(p => ({ ...p, [ticker]: { error: true } })))
   }
 
   function handleRemove(ticker) {
     setTickers(prev => prev.filter(t => t !== ticker))
     setPredictions(p => { const n={...p}; delete n[ticker]; return n })
     setSentiments(p => { const n={...p}; delete n[ticker]; return n })
+    setPrices(p => { const n={...p}; delete n[ticker]; return n })
     if (selected === ticker) setSelected(tickers.filter(t=>t!==ticker)[0] || null)
   }
 
@@ -761,6 +860,7 @@ export default function App() {
               <StockCard
                 key={t} ticker={t} data={predictions[t]}
                 sentimentData={sentiments[t]}
+                priceData={prices[t]}
                 selected={selected === t}
                 onClick={() => setSelected(t)}
                 onRemove={handleRemove}
@@ -792,6 +892,7 @@ export default function App() {
               ticker={selected}
               data={predictions[selected]}
               sentiment={sentiments[selected]}
+              priceData={prices[selected]}
             />
           </div>
         </div>

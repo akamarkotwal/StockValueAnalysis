@@ -62,4 +62,11 @@ public class MlPredictionClient {
                     return Mono.empty();
                 });
     }
+    public Mono<Map> getPrice(String ticker) {
+        return webClient.get()
+                .uri("/price/{ticker}", ticker)
+                .retrieve()
+                .bodyToMono(Map.class);
+    }
+
 }

@@ -31,6 +31,7 @@ from sentiment_model import predict as sentiment_predict
 from sentiment_scraper import scrape_headlines, TICKER_ALIASES
 import uvicorn
 from feature_pipeline import run_single
+from price_fetcher import get_live_price
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger(__name__)
@@ -358,7 +359,7 @@ def run_feature_pipeline(ticker: str):
     Called by Spring Boot instead of executing python directly.
     """
     log.info(f"Pipeline request for {ticker}")
-    try:
+    try:                                              
         run_single(ticker.upper())
         return {"ticker": ticker.upper(), "status": "success", "message": "Feature pipeline completed"}
     except Exception as e:
@@ -414,6 +415,26 @@ def get_sentiment(ticker: str, max_headlines: int = 10):
         ]
     }
 
+@app.get("/price/{ticker}")
+def get_price(ticker: str):
+    """
+    Get the latest available price for a ticker via Yahoo Finance.
+
+    Note: this is delayed data (~15 min), not true real-time, and is for
+    price only — fundamentals (P/E, book value, etc.) still come from the
+    Screener.in Excel import (Layer 1), not from this endpoint.
+
+    Called by Spring Boot:
+    GET http://localhost:8000/price/INFY
+    """
+    result = get_live_price(ticker)
+
+    if result["status"] == "success":
+        return result
+    elif result["status"] == "not_found":
+        raise HTTPException(status_code=404, detail=result["message"])
+    else:
+        raise HTTPException(status_code=503, detail=result["message"])
 
 # ════════════════════════════════════════════════════════════
 # 6. RUN

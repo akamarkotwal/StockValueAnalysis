@@ -24,6 +24,7 @@ COPY ann_model.py .
 COPY fastapi_server.py .
 COPY sentiment_scraper.py .
 COPY sentiment_model.py .
+COPY price_fetcher.py .
 
 # Create directories
 RUN mkdir -p models data
